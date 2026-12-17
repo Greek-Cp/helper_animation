@@ -150,6 +150,7 @@ class _EffectAnimationState extends State<EffectAnimation>
 
   // Untuk memeriksa apakah event handler sudah di-setup
   bool _dragDetectionSetup = false;
+  void Function(PointerEvent event)? _globalPointerRoute;
 
   @override
   void initState() {
@@ -254,6 +255,11 @@ class _EffectAnimationState extends State<EffectAnimation>
 
   @override
   void dispose() {
+    final pointerRoute = _globalPointerRoute;
+    if (pointerRoute != null) {
+      WidgetsBinding.instance.pointerRouter.removeGlobalRoute(pointerRoute);
+      _globalPointerRoute = null;
+    }
     // Membersihkan listener dan controller
     _controller.removeStatusListener(_handleAnimationStatus);
     _controller.dispose();
@@ -277,23 +283,14 @@ class _EffectAnimationState extends State<EffectAnimation>
 
   void _startAnimation() {
     if (!mounted) return;
-
-    // Dispose old controller and animator
-    _controller.dispose();
-
-    // Create new animation controller and animator
-    _controller = AnimationController(
-      vsync: this,
-      duration: widget.duration,
-    );
-
-    _controller.addStatusListener(_handleAnimationStatus);
-    _animator = AnimatorFactory.createAnimator(
-      widget.animationType,
-      enableMixedColor: widget.mixedColor,
-      particleColors: widget.particleColors,
-      spawnAtWidgetEdge: widget.spawnAtWidgetEdge,
-    );
+    // A single gesture can arrive through both pointer tracking and tap
+    // recognition. Keep the current effect instead of restarting its ticker.
+    if (_isAnimating) return;
+    // Reuse the controller and animator. Recreating them on every tap adds
+    // allocation and ticker churn under rapid input.
+    if (_controller.isAnimating) {
+      _controller.stop(canceled: false);
+    }
 
     _updateChildSize();
     setState(() {
@@ -303,7 +300,9 @@ class _EffectAnimationState extends State<EffectAnimation>
   }
 
   void _setupDragDetection() {
-    WidgetsBinding.instance.pointerRouter.addGlobalRoute((event) {
+    if (_globalPointerRoute != null) return;
+
+    void handlePointerEvent(PointerEvent event) {
       // Skip jika widget tidak aktif, tidak mounted, atau touchEnabled = false
       if (!widget.touchEnabled || !mounted) return;
 
@@ -337,7 +336,10 @@ class _EffectAnimationState extends State<EffectAnimation>
           }
         }
       }
-    });
+    }
+
+    _globalPointerRoute = handlePointerEvent;
+    WidgetsBinding.instance.pointerRouter.addGlobalRoute(handlePointerEvent);
   }
 
   Offset _getPositionOffset() {
